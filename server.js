@@ -8,23 +8,45 @@ const PORT = process.env.PORT || 3000;
 const DB_FILE = process.env.DB_FILE || path.join(__dirname, 'data', 'db.json');
 const PUBLIC = path.join(__dirname, 'public');
 
-// ---------- storage (JSON file) ----------
+// ---------- storage ----------
+// If DATABASE_URL is set -> Postgres (Supabase/Neon). Otherwise -> local JSON file.
+const DATABASE_URL = process.env.DATABASE_URL || '';
+let pool = null;
+if (DATABASE_URL) {
+  const { Pool } = require('pg');
+  pool = new Pool({ connectionString: DATABASE_URL, ssl: { rejectUnauthorized: false }, max: 3 });
+  pool.on('error', e => console.error('pg pool error:', e.message));
+}
 let db = { pharmacies: [] };
-function load() {
-  try { db = JSON.parse(fs.readFileSync(DB_FILE, 'utf8')); }
-  catch { db = { pharmacies: [] }; }
-  if (!db.pharmacies.length) {
+async function load() {
+  if (pool) {
+    await pool.query('CREATE TABLE IF NOT EXISTS app_state (id int PRIMARY KEY, data jsonb NOT NULL, updated_at timestamptz DEFAULT now())');
+    const r = await pool.query('SELECT data FROM app_state WHERE id = 1');
+    db = r.rows[0] ? r.rows[0].data : { pharmacies: [] };
+  } else {
+    try { db = JSON.parse(fs.readFileSync(DB_FILE, 'utf8')); }
+    catch { db = { pharmacies: [] }; }
+  }
+  if (!db.pharmacies || !db.pharmacies.length) {
     db = require('./seed.js').build();
-    save();
+    await persist();
   }
 }
-let saveTimer = null;
-function save() {
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
+async function persist() {
+  if (pool) {
+    await pool.query(
+      'INSERT INTO app_state (id, data) VALUES (1, $1) ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = now()',
+      [JSON.stringify(db)]);
+  } else {
     fs.mkdirSync(path.dirname(DB_FILE), { recursive: true });
     fs.writeFileSync(DB_FILE, JSON.stringify(db));
-  }, 200);
+  }
+}
+// saves are queued one after another so they never overlap
+let saveChain = Promise.resolve();
+function save() {
+  saveChain = saveChain.then(persist).catch(e => console.error('save failed:', e.message));
+  return saveChain;
 }
 
 // ---------- helpers ----------
@@ -108,7 +130,7 @@ async function api(req, res, url) {
       whatsapp: phoneOk(b.whatsapp) ? clean(b.whatsapp, 20) : clean(b.phone, 20),
       keyHash: hash(key), stock: [], updatedAt: new Date().toISOString()
     };
-    db.pharmacies.push(ph); save();
+    db.pharmacies.push(ph); await save();
     return send(res, 201, { id: ph.id, key, note: 'احتفظ بالمفتاح ده، مش هيظهر تاني' });
   }
 
@@ -132,12 +154,12 @@ async function api(req, res, url) {
         qty: Math.max(0, Math.min(99999, parseInt(i.qty, 10) || 0)),
         price: i.price === '' || i.price == null ? null : Math.max(0, Number(i.price) || 0)
       })).filter(i => i.name);
-      ph.updatedAt = new Date().toISOString(); save();
+      ph.updatedAt = new Date().toISOString(); await save();
       return send(res, 200, { ok: true, count: ph.stock.length });
     }
   }
 
-  if (p === '/api/health') return send(res, 200, { ok: true, pharmacies: db.pharmacies.length });
+  if (p === '/api/health') return send(res, 200, { ok: true, storage: pool ? 'postgres' : 'file', pharmacies: db.pharmacies.length });
   return send(res, 404, { error: 'not found' });
 }
 
@@ -155,8 +177,7 @@ function serveStatic(req, res, url) {
   });
 }
 
-load();
-http.createServer(async (req, res) => {
+const server = http.createServer(async (req, res) => {
   try {
     if (limited(req.socket.remoteAddress)) return send(res, 429, { error: 'طلبات كتير، استنى شوية' });
     const url = new URL(req.url, 'http://x');
@@ -165,4 +186,7 @@ http.createServer(async (req, res) => {
   } catch (e) {
     send(res, 400, { error: e.message || 'error' });
   }
-}).listen(PORT, () => console.log('Pharmacy Smart running on port ' + PORT));
+});
+load().then(() => {
+  server.listen(PORT, () => console.log('Pharmacy Smart running on port ' + PORT + ' (storage: ' + (pool ? 'postgres' : 'file') + ')'));
+}).catch(e => { console.error('Startup failed:', e.message); process.exit(1); });
