@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>لوحة الصيدلية</title><link rel="stylesheet" href="style.css"></head>
+<body>
+<header><h1>🏥 لوحة الصيدلية</h1><p>سجّل صيدليتك وحدّث الأدوية المتوفرة</p></header>
+<main>
+<nav><a href="/">← رجوع للبحث</a></nav>
+<div class="card" id="reg">
+  <h3>1) تسجيل صيدلية جديدة</h3>
+  <input id="name" placeholder="اسم الصيدلية">
+  <div class="row"><input id="gov" placeholder="المحافظة (مثال: أسيوط)"><input id="city" placeholder="المدينة / الحي"></div>
+  <input id="addr" placeholder="العنوان">
+  <div class="row"><input id="phone" type="tel" placeholder="رقم التليفون (+2010...)"><input id="wa" type="tel" placeholder="واتساب (اختياري)"></div>
+  <button id="regbtn">سجّل</button>
+  <div id="regout"></div>
+</div>
+<div class="card">
+  <h3>2) تحديث المخزون</h3>
+  <input id="pid" placeholder="رقم الصيدلية (ID)">
+  <input id="pkey" type="password" placeholder="المفتاح السري">
+  <button class="out btn" id="load">اعرض المخزون الحالي</button>
+  <p class="muted">اكتب كل دوا في سطر بالشكل ده: <b>الاسم , الكمية , السعر</b><br>مثال: <code>بنادول اكسترا , 20 , 45</code><br>الكمية 0 يعني مش متوفر. القايمة دي بتستبدل القايمة القديمة كلها.</p>
+  <textarea id="stock" rows="10" placeholder="بنادول اكسترا , 20 , 45&#10;انسولين لانتوس , 3 , 520"></textarea>
+  <button id="save">حفظ المخزون</button>
+  <div id="saveout"></div>
+</div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const show=(id,msg,err)=>$(id).innerHTML=`<div class="msg ${err?'err':''}">${msg}</div>`;
+$('regbtn').onclick=async()=>{
+  const r=await fetch('/api/pharmacies',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+    name:$('name').value,governorate:$('gov').value,city:$('city').value,address:$('addr').value,phone:$('phone').value,whatsapp:$('wa').value})});
+  const d=await r.json();
+  if(!r.ok)return show('regout',esc(d.error),1);
+  $('pid').value=d.id;$('pkey').value=d.key;
+  show('regout',`تم التسجيل ✅<br>رقم الصيدلية: <div class="key">${esc(d.id)}</div>المفتاح السري: <div class="key">${esc(d.key)}</div><b>صوّر الشاشة أو احفظ المفتاح دلوقتي، مش هيظهر تاني.</b>`);
+};
+$('load').onclick=async()=>{
+  const r=await fetch(`/api/pharmacies/${encodeURIComponent($('pid').value.trim())}/stock`);const d=await r.json();
+  if(!r.ok)return show('saveout',esc(d.error),1);
+  $('stock').value=d.stock.map(i=>`${i.name} , ${i.qty} , ${i.price??''}`).join('\n');
+  show('saveout','اتحمّل '+d.stock.length+' صنف');
+};
+$('save').onclick=async()=>{
+  const items=$('stock').value.split('\n').map(l=>l.split(/[,،]/).map(s=>s.trim())).filter(a=>a[0]).map(a=>({name:a[0],qty:a[1]||0,price:a[2]||null}));
+  const r=await fetch(`/api/pharmacies/${encodeURIComponent($('pid').value.trim())}/stock`,{method:'PUT',headers:{'Content-Type':'application/json','X-Pharmacy-Key':$('pkey').value.trim()},body:JSON.stringify({items})});
+  const d=await r.json();
+  r.ok?show('saveout','اتحفظ ✅ ('+d.count+' صنف)'):show('saveout',esc(d.error),1);
+};
+</script></body></html>

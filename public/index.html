@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>دوا فين؟</title><link rel="stylesheet" href="style.css"></head>
+<body>
+<header><h1>💊 دوا فين؟</h1><p>دوّر على الدوا في أي صيدلية قريبة منك</p></header>
+<main>
+<div class="card">
+  <input id="q" placeholder="اسم الدوا (مثال: انسولين، بنادول)" autofocus>
+  <div class="row">
+    <select id="gov"><option value="">كل المحافظات</option></select>
+    <input id="city" placeholder="المدينة (اختياري)">
+  </div>
+  <button id="go" style="width:100%">ابحث</button>
+</div>
+<div id="out"></div>
+<nav><a href="/pharmacy">أنا صيدلي، عايز أسجّل صيدليتي</a></nav>
+<p class="warn">المعلومات من الصيدليات نفسها وممكن تتغير. اتصل بالصيدلية قبل ما تروح. التطبيق ده مش بديل لاستشارة الدكتور أو الصيدلي.</p>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+fetch('/api/governorates').then(r=>r.json()).then(l=>l.forEach(g=>{const o=document.createElement('option');o.value=o.textContent=g;$('gov').appendChild(o)}));
+async function search(){
+  const q=$('q').value.trim(); if(q.length<2){$('out').innerHTML='<div class="msg">اكتب اسم الدوا</div>';return}
+  $('out').innerHTML='<div class="msg">بدوّر...</div>';
+  const u=new URLSearchParams({q,governorate:$('gov').value,city:$('city').value.trim()});
+  const r=await fetch('/api/search?'+u); const d=await r.json();
+  if(!r.ok){$('out').innerHTML='<div class="msg err">'+esc(d.error)+'</div>';return}
+  if(!d.count){$('out').innerHTML='<div class="msg">مفيش صيدلية مسجّلة عندها الدوا ده دلوقتي. جرّب اسم تاني أو محافظة تانية.</div>';return}
+  $('out').innerHTML=d.results.map(x=>{
+    const p=x.pharmacy, wa=String(p.whatsapp).replace(/\D/g,''), ph=String(p.phone).replace(/[^\d+]/g,'');
+    const t=new Date(p.updatedAt).toLocaleDateString('ar-EG');
+    return `<div class="card"><b>${esc(x.drug)}</b> <span class="muted">(متوفر: ${esc(x.qty)})</span>
+    <div class="price">${x.price!=null?esc(x.price)+' جنيه':'السعر غير محدد'}</div>
+    <div>${esc(p.name)}<br><span class="muted">${esc(p.governorate)} - ${esc(p.city)}${p.address?' - '+esc(p.address):''}</span></div>
+    <div class="muted">آخر تحديث: ${t}</div>
+    <div class="row" style="margin-top:8px"><a class="btn out" href="tel:${esc(ph)}">اتصال</a>
+    <a class="btn alt" href="https://wa.me/${esc(wa)}?text=${encodeURIComponent('السلام عليكم، هل '+x.drug+' متوفر؟')}">واتساب</a></div></div>`}).join('');
+}
+$('go').onclick=search;$('q').onkeydown=e=>{if(e.key==='Enter')search()};
+</script></body></html>
