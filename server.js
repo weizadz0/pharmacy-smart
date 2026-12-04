@@ -7,6 +7,8 @@ const crypto = require('crypto');
 const PORT = process.env.PORT || 3000;
 const DB_FILE = process.env.DB_FILE || path.join(__dirname, 'data', 'db.json');
 const PUBLIC = path.join(__dirname, 'public');
+// كل محافظات مصر (27) ومدنها - البيانات في data/divisions.json
+const DIVISIONS = require('./data/divisions.json').governorates;
 
 // ---------- storage ----------
 // If DATABASE_URL is set -> Postgres (Supabase/Neon). Otherwise -> local JSON file.
@@ -76,6 +78,19 @@ function readBody(req) {
 const clean = (v, n = 120) => String(v || '').trim().slice(0, n);
 const phoneOk = v => /^\+?[0-9]{8,15}$/.test(String(v || '').replace(/[\s-]/g, ''));
 
+// القايمة الكاملة (27 محافظة ومدنها) + أي محافظة أو مدينة اتسجلت في القاعدة ومش في القايمة
+function divisions() {
+  const out = DIVISIONS.map(g => ({ name: g.name, name_en: g.name_en, cities: g.cities.slice() }));
+  for (const ph of db.pharmacies) {
+    const gname = clean(ph.governorate, 40), cname = clean(ph.city, 60);
+    if (!gname) continue;
+    let g = out.find(x => norm(x.name) === norm(gname));
+    if (!g) { g = { name: gname, cities: [] }; out.push(g); }
+    if (cname && !g.cities.some(c => norm(c) === norm(cname))) g.cities.push(cname);
+  }
+  return out;
+}
+
 // simple rate limit per IP: 120 req/min
 const hits = new Map();
 function limited(ip) {
@@ -111,10 +126,20 @@ async function api(req, res, url) {
     return send(res, 200, { count: results.length, results: results.slice(0, 50) });
   }
 
-  // GET /api/governorates
+  // GET /api/divisions -> كل المحافظات ومدنها (للقوايم في الصفحتين)
+  if (p === '/api/divisions' && method === 'GET') return send(res, 200, divisions());
+
+  // GET /api/governorates -> أسماء المحافظات بس
   if (p === '/api/governorates' && method === 'GET') {
-    const set = [...new Set(db.pharmacies.map(x => x.governorate))].sort();
-    return send(res, 200, set);
+    return send(res, 200, divisions().map(x => x.name));
+  }
+
+  // GET /api/cities?governorate=أسيوط -> مدن محافظة واحدة (من غير محافظة: كل المدن)
+  if (p === '/api/cities' && method === 'GET') {
+    const g = norm(url.searchParams.get('governorate'));
+    if (!g) return send(res, 200, [...new Set(divisions().flatMap(x => x.cities))]);
+    const hit = divisions().find(x => norm(x.name) === g);
+    return send(res, 200, hit ? hit.cities : []);
   }
 
   // POST /api/pharmacies  -> register, returns secret key ONCE

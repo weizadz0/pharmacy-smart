@@ -9,7 +9,8 @@
   <input id="q" placeholder="اسم الدوا (مثال: انسولين، بنادول)" autofocus>
   <div class="row">
     <select id="gov"><option value="">كل المحافظات</option></select>
-    <input id="city" placeholder="المدينة (اختياري)">
+    <input id="city" list="citylist" placeholder="المدينة (اختياري)">
+    <datalist id="citylist"></datalist>
   </div>
   <button id="go" style="width:100%">ابحث</button>
 </div>
@@ -20,7 +21,21 @@
 <script>
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-fetch('/api/governorates').then(r=>r.json()).then(l=>l.forEach(g=>{const o=document.createElement('option');o.value=o.textContent=g;$('gov').appendChild(o)}));
+// المحافظات (27) والمدن جاية من السيرفر
+let divisions=[];
+const citiesOf=g=>{const x=divisions.find(d=>d.name===g);return x?x.cities:[]};
+const allCities=()=>[...new Set(divisions.flatMap(d=>d.cities))];
+function fillCities(){
+  const dl=$('citylist'); dl.innerHTML='';
+  const list=$('gov').value?citiesOf($('gov').value):allCities();
+  list.forEach(c=>{const o=document.createElement('option');o.value=c;dl.appendChild(o)});
+}
+fetch('/api/divisions').then(r=>r.json()).then(d=>{
+  divisions=d;
+  d.forEach(g=>{const o=document.createElement('option');o.value=g.name;o.textContent=g.name;$('gov').appendChild(o)});
+  fillCities();
+}).catch(()=>{});
+$('gov').onchange=()=>{$('city').value='';fillCities()};
 async function search(){
   const q=$('q').value.trim(); if(q.length<2){$('out').innerHTML='<div class="msg">اكتب اسم الدوا</div>';return}
   $('out').innerHTML='<div class="msg">بدوّر...</div>';

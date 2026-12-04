@@ -9,7 +9,7 @@
 <div class="card" id="reg">
   <h3>1) تسجيل صيدلية جديدة</h3>
   <input id="name" placeholder="اسم الصيدلية">
-  <div class="row"><input id="gov" placeholder="المحافظة (مثال: أسيوط)"><input id="city" placeholder="المدينة / الحي"></div>
+  <div class="row"><select id="gov"><option value="">اختار المحافظة</option></select><input id="city" list="citylist" placeholder="المدينة / الحي"><datalist id="citylist"></datalist></div>
   <input id="addr" placeholder="العنوان">
   <div class="row"><input id="phone" type="tel" placeholder="رقم التليفون (+2010...)"><input id="wa" type="tel" placeholder="واتساب (اختياري)"></div>
   <button id="regbtn">سجّل</button>
@@ -30,7 +30,23 @@
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const show=(id,msg,err)=>$(id).innerHTML=`<div class="msg ${err?'err':''}">${msg}</div>`;
+// المحافظات (27) والمدن جاية من السيرفر
+let divisions=[];
+const citiesOf=g=>{const x=divisions.find(d=>d.name===g);return x?x.cities:[]};
+const allCities=()=>[...new Set(divisions.flatMap(d=>d.cities))];
+function fillCities(){
+  const dl=$('citylist'); dl.innerHTML='';
+  const list=$('gov').value?citiesOf($('gov').value):allCities();
+  list.forEach(c=>{const o=document.createElement('option');o.value=c;dl.appendChild(o)});
+}
+fetch('/api/divisions').then(r=>r.json()).then(d=>{
+  divisions=d;
+  d.forEach(g=>{const o=document.createElement('option');o.value=g.name;o.textContent=g.name;$('gov').appendChild(o)});
+  fillCities();
+}).catch(()=>{});
+$('gov').onchange=()=>{$('city').value='';fillCities()};
 $('regbtn').onclick=async()=>{
+  if(!$('gov').value)return show('regout','اختار المحافظة الأول',1);
   const r=await fetch('/api/pharmacies',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
     name:$('name').value,governorate:$('gov').value,city:$('city').value,address:$('addr').value,phone:$('phone').value,whatsapp:$('wa').value})});
   const d=await r.json();
